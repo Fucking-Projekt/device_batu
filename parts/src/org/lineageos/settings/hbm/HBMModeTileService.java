@@ -57,7 +57,7 @@ public class HBMModeTileService extends TileService {
         super.onCreate();
         IntentFilter filter = new IntentFilter();
         filter.addAction(Intent.ACTION_SCREEN_OFF);
-        registerReceiver(screenStateReceiver, filter);
+        registerReceiver(screenStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
     }
 
     @Override
@@ -70,7 +70,12 @@ public class HBMModeTileService extends TileService {
     public void onStartListening() {
         super.onStartListening();
         SharedPreferences sharedPrefs = PreferenceManager.getDefaultSharedPreferences(this);
-        updateUI(sharedPrefs.getBoolean(HBMUtils.KEY_HBM, false));
+        boolean actualEnabled = HBMUtils.isInteractive(this)
+                && FileUtils.getFileValueAsBoolean(HBMUtils.getHbmNode(), false);
+        if (sharedPrefs.getBoolean(HBMUtils.KEY_HBM, false) != actualEnabled) {
+            sharedPrefs.edit().putBoolean(HBMUtils.KEY_HBM, actualEnabled).apply();
+        }
+        updateUI(actualEnabled);
     }
 
     @Override
@@ -81,13 +86,19 @@ public class HBMModeTileService extends TileService {
     @Override
     public void onClick() {
         super.onClick();
+        if (!HBMUtils.isInteractive(this)) {
+            return;
+        }
         SharedPreferences sharedPrefs = PreferenceManager.getDefaultSharedPreferences(this);
         final boolean dcDimmingEnabled = sharedPrefs.getBoolean(DcDimmingTileService.DC_DIMMING_ENABLE_KEY, false);
         if (dcDimmingEnabled) {
             return;
         }
-        final boolean enabled = !(sharedPrefs.getBoolean(HBMUtils.KEY_HBM, false));
-        FileUtils.writeLine(HBMUtils.getHbmNode(), enabled ? "1" : "0");
+        final boolean currentlyEnabled = FileUtils.getFileValueAsBoolean(HBMUtils.getHbmNode(), false);
+        final boolean enabled = !currentlyEnabled;
+        if (!FileUtils.writeLine(HBMUtils.getHbmNode(), enabled ? "1" : "0")) {
+            return;
+        }
         if (enabled) {
             FileUtils.writeLine(HBMUtils.BACKLIGHT_NODE, "2047");
             Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 255);

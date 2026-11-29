@@ -32,9 +32,11 @@ public class SmartChargingService extends Service {
     public static final String ACTION_RE_EVALUATE =
             "org.lineageos.settings.charging.ACTION_RE_EVALUATE";
 
+    private static final int DEFAULT_HYSTERESIS = 5;
+
     private ChargingUtils mChargingUtils;
     private boolean mReceiverRegistered = false;
-    private long mSuspendedTimestamp = 0;
+    private boolean mLimitTriggered = false;
 
     private final BroadcastReceiver mBatteryReceiver = new BroadcastReceiver() {
         @Override
@@ -67,7 +69,7 @@ public class SmartChargingService extends Service {
         filter.addAction(Intent.ACTION_BATTERY_CHANGED);
         filter.addAction(Intent.ACTION_POWER_CONNECTED);
         filter.addAction(Intent.ACTION_POWER_DISCONNECTED);
-        registerReceiver(mBatteryReceiver, filter);
+        registerReceiver(mBatteryReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         mReceiverRegistered = true;
     }
 
@@ -94,50 +96,42 @@ public class SmartChargingService extends Service {
     private void handlePowerStateChanged(boolean connected) {
         if (!connected) {
             // Restore charging when unplugged so the device will charge next time plugged in
+            mLimitTriggered = false;
             mChargingUtils.setChargingEnabled(true);
-            mSuspendedTimestamp = 0;
+        } else {
+            // Immediately apply bypass or charging limit on plug-in
+            reEvaluate();
         }
     }
 
     private void handleBatteryUpdate(int batteryPct, int status, boolean isPlugged) {
         if (!isPlugged) {
-            mSuspendedTimestamp = 0;
+            mLimitTriggered = false;
             return;
         }
 
         // Bypass charging mode overrides limit
         if (mChargingUtils.isBypassChargingEnabled()) {
+            mLimitTriggered = false;
             mChargingUtils.setChargingEnabled(false);
             return;
         }
 
         if (!mChargingUtils.isEnabled()) {
+            mLimitTriggered = false;
             mChargingUtils.setChargingEnabled(true);
             return;
         }
 
         int limit = mChargingUtils.getChargingLimit();
-        int resetLimit = mChargingUtils.getResetLimit();
-        int resumeLevel = Math.max(0, limit - resetLimit);
+        int resumeLevel = Math.max(0, limit - DEFAULT_HYSTERESIS);
 
         if (batteryPct >= limit) {
+            mLimitTriggered = true;
             mChargingUtils.setChargingEnabled(false);
-            if (mSuspendedTimestamp == 0) {
-                mSuspendedTimestamp = System.currentTimeMillis();
-            }
-        } else if (batteryPct <= resumeLevel) {
+        } else if (batteryPct <= resumeLevel || !mLimitTriggered) {
+            mLimitTriggered = false;
             mChargingUtils.setChargingEnabled(true);
-            mSuspendedTimestamp = 0;
-        } else {
-            // Check time-based resume
-            int resetTimeMinutes = mChargingUtils.getResetTime();
-            if (resetTimeMinutes > 0 && mSuspendedTimestamp > 0) {
-                long elapsedMinutes = (System.currentTimeMillis() - mSuspendedTimestamp) / 60000;
-                if (elapsedMinutes >= resetTimeMinutes) {
-                    mChargingUtils.setChargingEnabled(true);
-                    mSuspendedTimestamp = 0;
-                }
-            }
         }
     }
 

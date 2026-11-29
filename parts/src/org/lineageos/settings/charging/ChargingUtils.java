@@ -27,7 +27,6 @@ import android.util.Log;
 import androidx.preference.PreferenceManager;
 
 import vendor.lineage.health.ChargingControlSupportedMode;
-import vendor.lineage.health.ChargingLimitInfo;
 import vendor.lineage.health.IChargingControl;
 
 public class ChargingUtils {
@@ -39,8 +38,6 @@ public class ChargingUtils {
     public static final String KEY_CHARGING_CONTROL_MODE = "charging_control_mode";
     public static final String KEY_CHARGING_CONTROL_LIMIT = "charging_control_limit";
     public static final String KEY_CHARGING_CONTROL_BYPASS = "charging_control_bypass";
-    public static final String KEY_CHARGING_CONTROL_RESET_LIMIT = "charging_control_reset_limit";
-    public static final String KEY_CHARGING_CONTROL_RESET_TIME = "charging_control_reset_time";
 
     public static final String MODE_AUTO = "auto";
     public static final String MODE_LIMIT = "limit";
@@ -49,12 +46,14 @@ public class ChargingUtils {
 
     private final Context mContext;
     private final SharedPreferences mSharedPrefs;
-    private IChargingControl mService;
+    private volatile IChargingControl mService;
     private final IBinder.DeathRecipient mDeathRecipient = new IBinder.DeathRecipient() {
         @Override
         public void binderDied() {
             Log.w(TAG, "IChargingControl service died");
-            mService = null;
+            synchronized (ChargingUtils.this) {
+                mService = null;
+            }
         }
     };
 
@@ -79,10 +78,7 @@ public class ChargingUtils {
             return mService;
         }
 
-        IBinder binder = ServiceManager.getService(SERVICE_NAME);
-        if (binder == null) {
-            binder = ServiceManager.waitForDeclaredService(SERVICE_NAME);
-        }
+        IBinder binder = ServiceManager.checkService(SERVICE_NAME);
 
         if (binder != null) {
             mService = IChargingControl.Stub.asInterface(binder);
@@ -92,7 +88,7 @@ public class ChargingUtils {
                 Log.e(TAG, "Failed to link death recipient", e);
             }
         } else {
-            Log.e(TAG, "Failed to find " + SERVICE_NAME);
+            Log.w(TAG, "Failed to find " + SERVICE_NAME);
         }
 
         return mService;
@@ -112,7 +108,7 @@ public class ChargingUtils {
         try {
             service.setChargingEnabled(enable);
             return true;
-        } catch (RemoteException e) {
+        } catch (RemoteException | RuntimeException e) {
             Log.e(TAG, "Failed to set charging enabled", e);
             return false;
         }
@@ -126,7 +122,7 @@ public class ChargingUtils {
 
         try {
             return service.getChargingEnabled();
-        } catch (RemoteException e) {
+        } catch (RemoteException | RuntimeException e) {
             Log.e(TAG, "Failed to get charging enabled", e);
             return true;
         }
@@ -140,7 +136,7 @@ public class ChargingUtils {
 
         try {
             return service.getSupportedMode();
-        } catch (RemoteException e) {
+        } catch (RemoteException | RuntimeException e) {
             Log.e(TAG, "Failed to get supported mode", e);
             return 0;
         }
@@ -184,22 +180,6 @@ public class ChargingUtils {
 
     public void setBypassChargingEnabled(boolean enabled) {
         mSharedPrefs.edit().putBoolean(KEY_CHARGING_CONTROL_BYPASS, enabled).apply();
-    }
-
-    public int getResetLimit() {
-        return Integer.parseInt(mSharedPrefs.getString(KEY_CHARGING_CONTROL_RESET_LIMIT, "5"));
-    }
-
-    public void setResetLimit(int limit) {
-        mSharedPrefs.edit().putString(KEY_CHARGING_CONTROL_RESET_LIMIT, String.valueOf(limit)).apply();
-    }
-
-    public int getResetTime() {
-        return Integer.parseInt(mSharedPrefs.getString(KEY_CHARGING_CONTROL_RESET_TIME, "120"));
-    }
-
-    public void setResetTime(int minutes) {
-        mSharedPrefs.edit().putString(KEY_CHARGING_CONTROL_RESET_TIME, String.valueOf(minutes)).apply();
     }
 
     public static void checkService(Context context) {

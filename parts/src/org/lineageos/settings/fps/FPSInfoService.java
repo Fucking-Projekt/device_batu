@@ -59,7 +59,7 @@ public class FPSInfoService extends Service {
 
     private WindowManager mWindowManager;
     private TextView mFpsView;
-    private Configuration mConfiguration;
+    private int mOrientation;
     private Handler mMainHandler;
     private Runnable mFpsRunnable;
     private Runnable mBurnInRunnable;
@@ -88,7 +88,7 @@ public class FPSInfoService extends Service {
 
         mMainHandler = new Handler(Looper.getMainLooper());
         mWindowManager = getSystemService(WindowManager.class);
-        mConfiguration = getResources().getConfiguration();
+        mOrientation = getResources().getConfiguration().orientation;
 
         mLayoutParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -150,20 +150,24 @@ public class FPSInfoService extends Service {
     }
 
     @Override
-    public int onStartCommand(Intent intent, int startId, int flags) {
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (mFpsNode == null || mFpsRunnable == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         startReading();
         return START_STICKY;
     }
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
-        if (mConfiguration.orientation != newConfig.orientation) {
+        if (mOrientation != newConfig.orientation) {
+            mOrientation = newConfig.orientation;
             mLayoutParams.y = getTopInset();
             if (mFpsView != null && mFpsView.getParent() != null) {
                 mWindowManager.updateViewLayout(mFpsView, mLayoutParams);
             }
         }
-        mConfiguration = newConfig;
     }
 
     @Override
@@ -171,14 +175,12 @@ public class FPSInfoService extends Service {
         stopReading();
         try {
             unregisterReceiver(mScreenStateReceiver);
-        } catch (IllegalArgumentException e) {
-            // Already unregistered
+        } catch (IllegalArgumentException ignored) {
         }
         if (mFpsNode != null) {
             try {
                 mFpsNode.close();
-            } catch (IOException e) {
-                // Ignore
+            } catch (IOException ignored) {
             }
             mFpsNode = null;
         }
@@ -209,9 +211,14 @@ public class FPSInfoService extends Service {
 
     private void stopReading() {
         mRunning = false;
-        mMainHandler.removeCallbacks(mFpsRunnable);
-        mMainHandler.removeCallbacks(mBurnInRunnable);
-        // Reset translation so view doesn't stay offset
+        if (mMainHandler != null) {
+            if (mFpsRunnable != null) {
+                mMainHandler.removeCallbacks(mFpsRunnable);
+            }
+            if (mBurnInRunnable != null) {
+                mMainHandler.removeCallbacks(mBurnInRunnable);
+            }
+        }
         if (mFpsView != null) {
             mFpsView.setTranslationX(0f);
             mFpsView.setTranslationY(0f);
@@ -230,8 +237,6 @@ public class FPSInfoService extends Service {
             mWindowManager.removeViewImmediate(mFpsView);
         }
     }
-
-    // ----- Burn-in protection -----
 
     private void updateBurnInOffset() {
         long elapsed = System.currentTimeMillis() - mBurnInStartTimeMs;
@@ -254,14 +259,12 @@ public class FPSInfoService extends Service {
      */
     private static int getBurnInOffset(int amplitude, boolean xAxis) {
         if (amplitude == 0) return 0;
-        float minutes = System.currentTimeMillis() / 60_000f;
-        float period = xAxis ? BURN_IN_PERIOD_X : BURN_IN_PERIOD_Y;
-        float xprime = (minutes % period) / (period / 2f);
-        float interp = (xprime <= 1f) ? xprime : 2f - xprime;
-        return Math.round(interp * amplitude);
+        double minutes = System.currentTimeMillis() / 60_000.0;
+        double period = xAxis ? BURN_IN_PERIOD_X : BURN_IN_PERIOD_Y;
+        double xprime = (minutes % period) / (period / 2.0);
+        double interp = (xprime <= 1.0) ? xprime : 2.0 - xprime;
+        return (int) Math.round(interp * amplitude);
     }
-
-    // ----- FPS measurement -----
 
     private int measureFps() {
         if (mFpsNode == null) return -1;

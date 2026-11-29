@@ -28,7 +28,9 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import androidx.preference.PreferenceManager;
@@ -42,37 +44,85 @@ import java.util.concurrent.Future;
 
 public class AutoHBMService extends Service {
 
-    private static boolean mAutoHBMActive = false;
+    private volatile boolean mAutoHBMActive = false;
+    private volatile float mCurrentLux = 0f;
+    private boolean mDisableScheduled = false;
+    private boolean mSensorRegistered = false;
     private ExecutorService mExecutorService;
+    private Handler mHandler;
 
     private SensorManager mSensorManager;
     private Sensor mLightSensor;
 
     private SharedPreferences mSharedPrefs;
 
+    private float getLuxThreshold() {
+        try {
+            return Float.parseFloat(
+                    mSharedPrefs.getString(HBMUtils.KEY_AUTO_HBM_THRESHOLD, "20000"));
+        } catch (NumberFormatException e) {
+            return 20000f;
+        }
+    }
+
+    private long getTimeToDisableHBM() {
+        try {
+            return Long.parseLong(
+                    mSharedPrefs.getString(HBMUtils.KEY_HBM_DISABLE_TIME, "1"));
+        } catch (NumberFormatException e) {
+            return 1L;
+        }
+    }
+
+    private final Runnable mDisableHbmRunnable = () -> {
+        mDisableScheduled = false;
+        float luxThreshold = getLuxThreshold();
+        if (mAutoHBMActive && mCurrentLux < luxThreshold) {
+            mAutoHBMActive = false;
+            submit(() -> enableHBM(false));
+        }
+    };
+
     public void activateLightSensorRead() {
         submit(() -> {
+            if (mSensorRegistered) {
+                return;
+            }
             mSensorManager = (SensorManager) getApplicationContext().getSystemService(Context.SENSOR_SERVICE);
             if (mSensorManager != null) {
                 mLightSensor = mSensorManager.getDefaultSensor(Sensor.TYPE_LIGHT);
                 if (mLightSensor != null) {
-                    mSensorManager.registerListener(mSensorEventListener, mLightSensor, SensorManager.SENSOR_DELAY_NORMAL);
+                    mSensorRegistered = mSensorManager.registerListener(
+                            mSensorEventListener, mLightSensor, SensorManager.SENSOR_DELAY_NORMAL);
                 }
             }
         });
     }
 
-    public void deactivateLightSensorRead() {
+    public void deactivateLightSensorRead(boolean allowSysfsDisable) {
+        if (mHandler != null) {
+            mHandler.removeCallbacks(mDisableHbmRunnable);
+        }
+        mDisableScheduled = false;
         submit(() -> {
-            if (mSensorManager != null) {
+            if (mSensorManager != null && mSensorRegistered) {
                 mSensorManager.unregisterListener(mSensorEventListener);
+                mSensorRegistered = false;
             }
             mAutoHBMActive = false;
-            enableHBM(false);
+            // Do NOT write to HBM sysfs while screen is off/suspending — writing to
+            // DRM/DSI panel nodes during suspend can wedge the display until reboot.
+            if (allowSysfsDisable && HBMUtils.isInteractive(this) && isCurrentlyEnabled()) {
+                enableHBM(false);
+            }
         });
     }
 
     private void enableHBM(boolean enable) {
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (pm == null || !pm.isInteractive()) {
+            return;
+        }
         String node = HBMUtils.getHbmNode();
         if (!FileUtils.isFileWritable(node)) {
             return;
@@ -97,38 +147,37 @@ public class AutoHBMService extends Service {
         @Override
         public void onSensorChanged(SensorEvent event) {
             float lux = event.values[0];
+            mCurrentLux = lux;
             KeyguardManager km =
                 (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-            boolean keyguardShowing = km != null && km.inKeyguardRestrictedInputMode();
-            float luxThreshold = Float.parseFloat(mSharedPrefs.getString(HBMUtils.KEY_AUTO_HBM_THRESHOLD, "20000"));
-            long timeToDisableHBM = Long.parseLong(mSharedPrefs.getString(HBMUtils.KEY_HBM_DISABLE_TIME, "1"));
+            boolean keyguardShowing = km != null && km.isKeyguardLocked();
+            float luxThreshold = getLuxThreshold();
+            long timeToDisableHBM = getTimeToDisableHBM();
             boolean dcDimmingEnabled = mSharedPrefs.getBoolean(DcDimmingTileService.DC_DIMMING_ENABLE_KEY, false);
 
             if (lux > luxThreshold) {
-                if ((!mAutoHBMActive || !isCurrentlyEnabled()) && !keyguardShowing && !dcDimmingEnabled) {
-                    mAutoHBMActive = true;
-                    enableHBM(true);
+                if (mDisableScheduled) {
+                    mHandler.removeCallbacks(mDisableHbmRunnable);
+                    mDisableScheduled = false;
                 }
-            }
-            if (lux < luxThreshold) {
-                if (mAutoHBMActive) {
+                if (!mAutoHBMActive && !keyguardShowing && !dcDimmingEnabled) {
+                    mAutoHBMActive = true;
                     submit(() -> {
-                        try {
-                            Thread.sleep(timeToDisableHBM * 1000);
-                        } catch (InterruptedException ignored) {
-                        }
-                        if (lux < luxThreshold) {
-                            mAutoHBMActive = false;
-                            enableHBM(false);
+                        if (HBMUtils.isInteractive(AutoHBMService.this) && !isCurrentlyEnabled()) {
+                            enableHBM(true);
                         }
                     });
+                }
+            } else if (lux < luxThreshold) {
+                if (mAutoHBMActive && !mDisableScheduled) {
+                    mDisableScheduled = true;
+                    mHandler.postDelayed(mDisableHbmRunnable, timeToDisableHBM * 1000L);
                 }
             }
         }
 
         @Override
         public void onAccuracyChanged(Sensor sensor, int accuracy) {
-            // do nothing
         }
     };
 
@@ -138,7 +187,7 @@ public class AutoHBMService extends Service {
             if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
                 activateLightSensorRead();
             } else if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
-                deactivateLightSensorRead();
+                deactivateLightSensorRead(false);
             }
         }
     };
@@ -146,10 +195,11 @@ public class AutoHBMService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        mHandler = new Handler(Looper.getMainLooper());
         mExecutorService = Executors.newSingleThreadExecutor();
         IntentFilter screenStateFilter = new IntentFilter(Intent.ACTION_SCREEN_ON);
         screenStateFilter.addAction(Intent.ACTION_SCREEN_OFF);
-        registerReceiver(mScreenStateReceiver, screenStateFilter);
+        registerReceiver(mScreenStateReceiver, screenStateFilter, Context.RECEIVER_NOT_EXPORTED);
         mSharedPrefs = PreferenceManager.getDefaultSharedPreferences(getApplicationContext());
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null && pm.isInteractive()) {
@@ -172,13 +222,18 @@ public class AutoHBMService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
-        unregisterReceiver(mScreenStateReceiver);
-        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-        if (pm != null && pm.isInteractive()) {
-            deactivateLightSensorRead();
+        if (mHandler != null) {
+            mHandler.removeCallbacksAndMessages(null);
         }
+        mDisableScheduled = false;
+        try {
+            unregisterReceiver(mScreenStateReceiver);
+        } catch (IllegalArgumentException ignored) {
+        }
+        deactivateLightSensorRead(true);
+        HBMUtils.onServiceDestroyed();
         if (mExecutorService != null) {
-            mExecutorService.shutdownNow();
+            mExecutorService.shutdown();
         }
     }
 

@@ -32,6 +32,8 @@ import android.provider.Settings;
 import org.lineageos.settings.R;
 import org.lineageos.settings.utils.FileUtils;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 public class KcalService extends Service implements KcalController {
 
     private static final String TAG = "KcalService";
@@ -40,17 +42,19 @@ public class KcalService extends Service implements KcalController {
     private IActivityTaskManager mActivityTaskManager;
     private Handler mHandler;
     private PowerManager mPowerManager;
-    private boolean mRestoreScheduled;
+    private final AtomicBoolean mRestoreScheduled = new AtomicBoolean(false);
 
     @Override
     public void onCreate() {
+        super.onCreate();
         mHandler = new Handler(Looper.getMainLooper());
         mPowerManager = getSystemService(PowerManager.class);
         try {
             mActivityTaskManager = ActivityTaskManager.getService();
-            mActivityTaskManager.registerTaskStackListener(mTaskListener);
-        } catch (RemoteException e) {
-            // Do nothing
+            if (mActivityTaskManager != null) {
+                mActivityTaskManager.registerTaskStackListener(mTaskListener);
+            }
+        } catch (RemoteException ignored) {
         }
     }
 
@@ -70,11 +74,13 @@ public class KcalService extends Service implements KcalController {
             if (mActivityTaskManager != null) {
                 mActivityTaskManager.unregisterTaskStackListener(mTaskListener);
             }
-        } catch (RemoteException e) {
-            // Do nothing
+        } catch (RemoteException ignored) {
         }
-        mHandler.removeCallbacksAndMessages(null);
-        mRestoreScheduled = false;
+        if (mHandler != null) {
+            mHandler.removeCallbacksAndMessages(null);
+        }
+        mRestoreScheduled.set(false);
+        super.onDestroy();
     }
 
     public static void startService(Context context) {
@@ -82,18 +88,20 @@ public class KcalService extends Service implements KcalController {
     }
 
     private void scheduleRestore() {
-        if (mRestoreScheduled) {
+        if (!mRestoreScheduled.compareAndSet(false, true)) {
             return;
         }
-        mRestoreScheduled = true;
         mHandler.postDelayed(() -> {
-            mRestoreScheduled = false;
+            mRestoreScheduled.set(false);
             restoreKcal();
         }, RESTORE_DELAY_MS);
     }
 
     private void restoreKcal() {
-        if (!mPowerManager.isScreenOn()) {
+        if (mPowerManager == null || !mPowerManager.isInteractive()) {
+            return;
+        }
+        if (Settings.Secure.getInt(getContentResolver(), PREF_SETONBOOT, 0) != 1) {
             return;
         }
 
