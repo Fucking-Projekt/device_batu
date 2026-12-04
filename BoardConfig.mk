@@ -89,6 +89,7 @@ DEVICE_MATRIX_FILE += \
 # Kernel
 KERNEL_PATH := device/xiaomi/stone-kernel-6.18
 TARGET_PREBUILT_KERNEL := $(KERNEL_PATH)/Image
+TARGET_BOARD_KERNEL_HEADERS := $(KERNEL_PATH)/kernel-headers
 BOARD_PREBUILT_DTBIMAGE_DIR := $(KERNEL_PATH)/dtb
 BOARD_PREBUILT_DTBOIMAGE := $(KERNEL_PATH)/dtbo.img
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES := $(wildcard $(KERNEL_PATH)/vendor_ramdisk/*.ko)
@@ -209,4 +210,5 @@ WIFI_HIDL_FEATURE_DUAL_INTERFACE := true
 WIFI_HIDL_UNIFIED_SUPPLICANT_SERVICE_RC_ENTRY := true
 WPA_SUPPLICANT_VERSION := VER_0_8_X
 
+-include vendor/xiaomi/stone/BoardConfigVendor.mk
 -include vendor/mivendor/holi/BoardConfigVendor.mk
