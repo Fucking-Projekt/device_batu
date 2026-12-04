@@ -87,6 +87,13 @@ DEVICE_MATRIX_FILE += \
     hardware/qcom-caf/common/compatibility_matrix.xml
 
 # Kernel
+KERNEL_PATH := device/xiaomi/stone-kernel-6.18
+TARGET_PREBUILT_KERNEL := $(KERNEL_PATH)/Image
+BOARD_PREBUILT_DTBIMAGE_DIR := $(KERNEL_PATH)/dtb
+BOARD_PREBUILT_DTBOIMAGE := $(KERNEL_PATH)/dtbo.img
+BOARD_VENDOR_RAMDISK_KERNEL_MODULES := $(wildcard $(KERNEL_PATH)/vendor_ramdisk/*.ko)
+BOARD_VENDOR_RAMDISK_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PATH)/vendor_ramdisk/modules.load))
+
 BOARD_KERNEL_BASE := 0x00000000
 BOARD_KERNEL_IMAGE_NAME := Image
 BOARD_KERNEL_PAGESIZE := 4096
@@ -100,22 +107,13 @@ BOARD_USES_RECOVERY_AS_BOOT := true
 BOARD_KERNEL_CMDLINE := \
     androidboot.hardware=qcom \
     androidboot.memcg=1 \
-    lpm_levels.sleep_disabled=1 \
-    msm_rtb.filter=0x237 \
-    service_locator.enable=1 \
-    androidboot.usbcontroller=4e00000.dwc3 \
-    swiotlb=0 \
+    androidboot.usbcontroller=4e00000.usb \
     loop.max_part=7 \
-    iptable_raw.raw_before_defrag=1 \
-    ip6table_raw.raw_before_defrag=1 \
     firmware_class.path=/vendor/firmware \
+    deferred_probe_timeout=-1 \
     androidboot.init_fatal_reboot_target=recovery
 
-TARGET_KERNEL_CLANG_VERSION := r563880c
-TARGET_KERNEL_CONFIG := stone_defconfig
-TARGET_KERNEL_SOURCE := kernel/xiaomi/stone
-TARGET_KERNEL_NO_GCC := true
-TARGET_KERNEL_VERSION := 5.4
+TARGET_KERNEL_VERSION := 6.18
 
 # OTA assert
 TARGET_OTA_ASSERT_DEVICE := moonstone,sunstone,stone
