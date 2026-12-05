@@ -112,7 +112,13 @@ BOARD_KERNEL_CMDLINE := \
     androidboot.usbcontroller=4e00000.usb \
     loop.max_part=7 \
     firmware_class.path=/vendor/firmware \
-    deferred_probe_timeout=-1 \
+    clk_ignore_unused \
+    pd_ignore_unused \
+    binder.impl=rust \
+    iommu.strict=1 \
+    deferred_probe_timeout=30 \
+    fw_devlink.sync_state=timeout \
+    redwood.nlmsg_legacy \
     androidboot.init_fatal_reboot_target=recovery
 
 TARGET_KERNEL_VERSION := 6.18
